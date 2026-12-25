@@ -1,0 +1,63 @@
+name: komo
+description: "KOMO — a pure, minimal, lightweight local novel reader for Windows and Android."
+publish_to: "none"
+version: 1.0.0+1
+
+environment:
+  sdk: ">=3.4.0 <4.0.0"
+  flutter: ">=3.19.0"
+
+dependencies:
+  flutter:
+    sdk: flutter
+  flutter_localizations:
+    sdk: flutter
+
+  # State management (locked by spec)
+  flutter_riverpod: ^2.5.1
+
+  # Routing (locked by spec)
+  go_router: ^14.2.7
+
+  # KV settings storage (locked by spec)
+  shared_preferences: ^2.3.2
+
+  # Structured storage (locked by spec: sqflite chosen — see README)
+  sqflite: ^2.3.3+1
+  sqflite_common_ffi: ^2.3.3
+
+  # Paths & files (locked by spec)
+  path: ^1.9.0
+  path_provider: ^2.1.4
+  file_picker: ^8.1.2
+
+  # Rule engines (locked by spec)
+  html: ^0.15.4
+  csslib: ^1.0.0
+
+  # Encoding support for GBK / BIG5 / GB18030 family
+  enough_convert: ^1.6.0
+
+  # EPUB container reading
+  archive: ^3.6.1
+  xml: ^6.5.0
+
+  # Desktop window behaviour (see DEPENDENCIES.md)
+  window_manager: ^0.4.2
+
+  # Hashing for file identity / backups
+  crypto: ^3.0.5
+
+  # HTTP client for book sources
+  http: ^1.2.2
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^4.0.0
+
+flutter:
+  uses-material-design: true
+
+  assets:
+    - assets/brand/
