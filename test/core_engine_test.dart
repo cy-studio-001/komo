@@ -548,6 +548,26 @@ void main() {
       expect(result.pages.length, lessThanOrEqualTo(6));
     });
 
+    test('emoji surrogate pairs count as full width and stay on one page', () {
+      final String text = '😀' * 100;
+      const Paginator paginator = Paginator();
+      const PaginationMetrics metrics = PaginationMetrics(
+        pageWidth: 200,
+        pageHeight: 100,
+        fontSize: 20,
+        lineHeight: 20,
+        letterSpacing: 0,
+        paragraphSpacing: 0,
+        firstLineIndent: 0,
+        fontId: 'system-400-false',
+      );
+      final PaginationResult result = paginator.paginate(text, metrics);
+      // 每个 emoji 占 1em（20px），每行 10 个，每页 5 行 = 50 个 = 100 码元。
+      expect(result.pages.length, 2);
+      expect(result.pages.first.length, 100);
+      expect(result.pages.last.end, text.length);
+    });
+
     test('cache key invalidates on any typography change', () {
       const PaginationMetrics a = PaginationMetrics(
         pageWidth: 320,

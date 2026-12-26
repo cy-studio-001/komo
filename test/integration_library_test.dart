@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:komo/core/js_runtime/js_sandbox.dart';
 import 'package:komo/core/pagination/paginator.dart';
@@ -27,8 +28,14 @@ void main() {
   late ChapterRepository chapters;
 
   setUpAll(() async {
+    TestWidgetsFlutterBinding.ensureInitialized();
     debugDefaultTargetPlatformOverride = TargetPlatform.windows;
     tempDir = await Directory.systemTemp.createTemp('komo_it_');
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(
+      const MethodChannel('plugins.flutter.io/path_provider'),
+      (MethodCall call) async => tempDir.path,
+    );
     await AppDatabase.instance.open(overridePath: '${tempDir.path}/test.db');
     books = BookRepository(AppDatabase.instance);
     chapters = ChapterRepository(AppDatabase.instance);
@@ -80,11 +87,17 @@ void main() {
     await LibraryRepository(AppDatabase.instance).insert(library);
 
     final ImportReport report = await service.syncLibrary(library);
-    expect(report.imported.length, 12, reason: report.describe());
-    expect(report.errors, isEmpty, reason: '${report.errors}');
+    expect(report.imported.length, 14, reason: report.describe());
+    expect(report.errors.length, 1, reason: report.describe());
+    expect(report.errors.single.key, '15-epub-missing-spine.epub');
 
     final List<Book> all = await books.all(libraryId: library.id);
-    expect(all.length, 12);
+    expect(all.length, 14);
+
+    final Book epub = all.firstWhere(
+        (Book b) => b.sourceFilePath!.endsWith('13-epub2-ncx.epub'));
+    expect(epub.format, 'epub');
+    expect(epub.chapterCount, 2);
 
     final Book standard = all.firstWhere(
         (Book b) => b.sourceFilePath!.endsWith('01-standard-utf8.txt'));

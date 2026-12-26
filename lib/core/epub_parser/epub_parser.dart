@@ -67,29 +67,37 @@ class EpubParser implements BookParser {
       throw ParseException('EPUB 中找不到 OPF 文件：$opfPath', path: path);
     final XmlDocument opfDoc = XmlDocument.parse(_text(opf));
 
+    Iterable<XmlElement> metadataElements(String localName) {
+      return opfDoc.findAllElements('metadata').expand(
+            (XmlElement m) => m.descendants
+                .whereType<XmlElement>()
+                .where((XmlElement e) => e.name.local == localName),
+          );
+    }
+
     String title = p.basenameWithoutExtension(path);
     String? author;
     String? description;
     String? language;
-    for (final XmlElement el in opfDoc.findAllElements('title')) {
+    for (final XmlElement el in metadataElements('title')) {
       if (el.innerText.trim().isNotEmpty) {
         title = el.innerText.trim();
         break;
       }
     }
-    for (final XmlElement el in opfDoc.findAllElements('creator')) {
+    for (final XmlElement el in metadataElements('creator')) {
       if (el.innerText.trim().isNotEmpty) {
         author = el.innerText.trim();
         break;
       }
     }
-    for (final XmlElement el in opfDoc.findAllElements('description')) {
+    for (final XmlElement el in metadataElements('description')) {
       if (el.innerText.trim().isNotEmpty) {
         description = el.innerText.trim();
         break;
       }
     }
-    for (final XmlElement el in opfDoc.findAllElements('language')) {
+    for (final XmlElement el in metadataElements('language')) {
       if (el.innerText.trim().isNotEmpty) {
         language = el.innerText.trim();
         break;

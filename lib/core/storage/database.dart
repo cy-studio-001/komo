@@ -59,24 +59,28 @@ class AppDatabase {
     return p.join(target.path, 'komo.db');
   }
 
+  Future<Database> _open(String dbPath) {
+    return openDatabase(
+      dbPath,
+      version: kDatabaseVersion,
+      onConfigure: (Database d) async {
+        await d.execute('PRAGMA foreign_keys = ON');
+      },
+      onCreate: (Database d, int version) async {
+        await _createSchema(d);
+      },
+      onUpgrade: (Database d, int from, int to) async {
+        await _migrate(d, from, to, dbPath);
+      },
+      onDowngrade: (Database d, int from, int to) async {
+        log.w('db', '数据库版本回退 $from → $to，按兼容模式打开');
+      },
+    );
+  }
+
   Future<Database> _openWithRecovery(String dbPath) async {
     try {
-      return await openDatabase(
-        dbPath,
-        version: kDatabaseVersion,
-        onConfigure: (Database d) async {
-          await d.execute('PRAGMA foreign_keys = ON');
-        },
-        onCreate: (Database d, int version) async {
-          await _createSchema(d);
-        },
-        onUpgrade: (Database d, int from, int to) async {
-          await _migrate(d, from, to, dbPath);
-        },
-        onDowngrade: (Database d, int from, int to) async {
-          log.w('db', '数据库版本回退 $from → $to，按兼容模式打开');
-        },
-      );
+      return await _open(dbPath);
     } catch (e, st) {
       log.e('db', '数据库打开失败，尝试从备份恢复', detail: '$e\n$st');
       final File backup = File('$dbPath.bak');
@@ -85,7 +89,14 @@ class AppDatabase {
         final File current = File(dbPath);
         if (await current.exists()) await current.copy(broken.path);
         await backup.copy(dbPath);
-        return openDatabase(dbPath, version: kDatabaseVersion);
+        try {
+          final Database recovered = await _open(dbPath);
+          log.i('db', '已从备份恢复并完成迁移');
+          return recovered;
+        } catch (re, rst) {
+          log.e('db', '备份恢复后仍无法打开', detail: '$re\n$rst');
+          rethrow;
+        }
       }
       rethrow;
     }

@@ -170,14 +170,21 @@ class Paginator {
     int lastSpace = -1;
     while (i < end) {
       int next = i + 1;
+      bool surrogatePair = false;
+      // 代理对不可从中间断开；emoji 等按全角宽度计，否则会低估行宽导致溢出。
       if (i + 1 < end) {
         final int hi = text.codeUnitAt(i);
         if (hi >= 0xD800 && hi <= 0xDBFF) {
           final int lo = text.codeUnitAt(i + 1);
-          if (lo >= 0xDC00 && lo <= 0xDFFF) next = i + 2;
+          if (lo >= 0xDC00 && lo <= 0xDFFF) {
+            next = i + 2;
+            surrogatePair = true;
+          }
         }
       }
-      final double w = _isWide(text.codeUnitAt(i)) ? m.cjkWidth : m.latinWidth;
+      final double w = surrogatePair || _isWide(text.codeUnitAt(i))
+          ? m.cjkWidth
+          : m.latinWidth;
       if (used + w > available && i > start) break;
       if (text.codeUnitAt(i) == 0x20) lastSpace = i;
       used += w;

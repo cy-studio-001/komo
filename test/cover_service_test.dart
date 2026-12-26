@@ -240,6 +240,11 @@ void main() {
     final CoverService service = CoverService(http: http, directory: tmp);
     final KomoBookSource source = _source();
 
+    // 先真实异步取到封面并写入缓存，避免依赖墙钟轮询等待下载完成。
+    final String? cachedPath = await tester
+        .runAsync<String?>(() => SourceCoverCache.loadImage(service, url));
+    expect(cachedPath, isNotNull);
+
     await tester.pumpWidget(
       ProviderScope(
         overrides: <Override>[coverServiceProvider.overrideWithValue(service)],
@@ -259,16 +264,10 @@ void main() {
         ),
       ),
     );
-
-    await tester.runAsync(() async {
-      for (int i = 0; i < 30; i++) {
-        await Future<void>.delayed(const Duration(milliseconds: 20));
-        await tester.pump();
-        if (find.byType(Image).evaluate().isNotEmpty) break;
-      }
-    });
+    await tester.pump();
 
     expect(find.byType(Image), findsOneWidget);
+    expect(http.calls[url], 1);
 
     await tester.pumpWidget(const SizedBox());
     imageCache.clear();
