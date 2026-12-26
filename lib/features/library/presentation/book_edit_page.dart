@@ -1,7 +1,6 @@
+import 'dart:async';
 import 'dart:convert';
-import 'dart:io';
 import 'dart:math' as math;
-import 'dart:typed_data';
 
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
@@ -10,6 +9,7 @@ import 'package:go_router/go_router.dart';
 
 import '../../../core/storage/repositories/providers.dart';
 import '../../../core/theme/app_theme.dart';
+import '../../../core/txt_parser/chapter_preview_isolate.dart';
 import '../../../core/txt_parser/chapter_rule.dart';
 import '../../../core/txt_parser/encoding.dart';
 import '../../../core/txt_parser/parse_isolate.dart';
@@ -766,6 +766,7 @@ class _ReparseDialogState extends State<_ReparseDialog> {
       Debouncer(duration: const Duration(milliseconds: 300));
   // 用代次拦截乱序返回的预览结果。
   int _previewGeneration = 0;
+  ChapterPreviewSession? _previewSession;
 
   @override
   void initState() {
@@ -775,6 +776,9 @@ class _ReparseDialogState extends State<_ReparseDialog> {
 
   @override
   void dispose() {
+    _previewGeneration++;
+    _previewSession?.cancel();
+    _previewSession = null;
     _pattern.dispose();
     _previewDebounce.dispose();
     super.dispose();
@@ -782,46 +786,46 @@ class _ReparseDialogState extends State<_ReparseDialog> {
 
   Future<void> _runPreview() async {
     final int generation = ++_previewGeneration;
+    _previewSession?.cancel();
+    _previewSession = null;
     setState(() {
       _loading = true;
       _error = null;
     });
+    ChapterPreviewSession? session;
     try {
-      final File file = File(widget.path);
-      final RandomAccessFile raf = await file.open(mode: FileMode.read);
-      final int length = await raf.length();
-      final int readLength = math.min(length, 262144);
-      final Uint8List bytes = await raf.read(readLength);
-      await raf.close();
-      final String text = EncodingDetector.decodeFragment(bytes, _encoding);
-      final ChapterRule rule = ChapterRule(
+      session = await startChapterPreviewInIsolate(
+        path: widget.path,
+        encodingId: _encoding.id,
         customPattern:
             _pattern.text.trim().isEmpty ? null : _pattern.text.trim(),
         customFlags: _ignoreCase ? const <String>['i'] : const <String>[],
+        maxBytes: kChapterPreviewMaxBytes,
       );
-      final List<String> hits = <String>[];
-      int count = 0;
-      for (final String line in text.split(RegExp(r'\r\n|\r|\n'))) {
-        final ChapterLineMatch? match = rule.match(line);
-        if (match == null) continue;
-        count++;
-        if (hits.length < 12)
-          hits.add(
-              '${match.kind == ChapterLineKind.volume ? '卷' : '章'} · ${match.title}');
+      if (generation != _previewGeneration) {
+        session.cancel();
+        session.result.ignore();
+        return;
       }
+      _previewSession = session;
+      final ChapterPreviewResult result = await session.result;
       if (!mounted || generation != _previewGeneration) return;
       setState(() {
-        _preview = hits;
-        _matchCount = count;
+        _preview = result.hits;
+        _matchCount = result.count;
         _loading = false;
-        _error = rule.isCustomInvalid ? '正则表达式无效' : null;
+        _error = result.isCustomInvalid ? '正则表达式无效' : null;
       });
+    } on ChapterPreviewCancelledException {
+      return;
     } catch (e) {
       if (!mounted || generation != _previewGeneration) return;
       setState(() {
         _error = '$e';
         _loading = false;
       });
+    } finally {
+      if (identical(_previewSession, session)) _previewSession = null;
     }
   }
 

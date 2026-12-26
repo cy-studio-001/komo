@@ -1,6 +1,19 @@
 /// 章节标题识别：规则偏保守，避免把正文误判为章节。
 library;
 
+/// 测试用：自定义正则的实际编译次数。
+int debugChapterRuleCompileCount = 0;
+
+class _CustomPatternCache {
+  const _CustomPatternCache(this.key, this.regExp);
+
+  final String key;
+  final RegExp? regExp;
+}
+
+final Expando<_CustomPatternCache> _customPatternCaches =
+    Expando<_CustomPatternCache>('chapterRule.customPattern');
+
 enum ChapterLineKind { none, chapter, volume }
 
 class ChapterLineMatch {
@@ -96,14 +109,29 @@ class ChapterRule {
   bool get isCustomInvalid {
     final String? pattern = customPattern;
     if (pattern == null || pattern.trim().isEmpty) return false;
+    return _compileCustom() == null;
+  }
+
+  RegExp? _compileCustom() {
+    final String? pattern = customPattern;
+    if (pattern == null || pattern.trim().isEmpty) return null;
+    final String key = '${customFlags.contains('i') ? 'i' : ''}'
+        '${customFlags.contains('m') ? 'm' : ''}\u0000$pattern';
+    final _CustomPatternCache? cached = _customPatternCaches[this];
+    if (cached != null && cached.key == key) return cached.regExp;
+    RegExp? compiled;
     try {
-      RegExp(pattern,
-          caseSensitive: !customFlags.contains('i'),
-          multiLine: customFlags.contains('m'));
-      return false;
+      debugChapterRuleCompileCount++;
+      compiled = RegExp(
+        pattern,
+        caseSensitive: !customFlags.contains('i'),
+        multiLine: customFlags.contains('m'),
+      );
     } on FormatException {
-      return true;
+      compiled = null;
     }
+    _customPatternCaches[this] = _CustomPatternCache(key, compiled);
+    return compiled;
   }
 
   /// [line] 应开启新章或新卷时返回匹配。
@@ -203,17 +231,8 @@ class ChapterRule {
   }
 
   ChapterLineMatch? _matchCustom(String line) {
-    final bool caseInsensitive = customFlags.contains('i');
-    RegExp re;
-    try {
-      re = RegExp(
-        customPattern!,
-        caseSensitive: !caseInsensitive,
-        multiLine: customFlags.contains('m'),
-      );
-    } on FormatException {
-      return null;
-    }
+    final RegExp? re = _compileCustom();
+    if (re == null) return null;
     final RegExpMatch? m = re.firstMatch(line);
     if (m == null) return null;
     final String title =

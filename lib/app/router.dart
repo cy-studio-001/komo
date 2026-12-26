@@ -20,6 +20,7 @@ import '../features/source/presentation/source_explore_page.dart';
 import '../features/source/presentation/source_list_page.dart';
 import '../features/source/presentation/source_search_page.dart';
 import '../shared/widgets/states.dart';
+import '../core/utils/url_guard.dart';
 import 'shell.dart';
 
 final GlobalKey<NavigatorState> rootNavigatorKey = GlobalKey<NavigatorState>();
@@ -195,28 +196,32 @@ final Provider<GoRouter> routerProvider = Provider<GoRouter>((Ref ref) {
           ),
           GoRoute(
             path: 'detail',
-            pageBuilder: (BuildContext context, GoRouterState state) =>
-                fadeUpPage(
-              state,
-              SourceDetailPage(
-                sourceUrl: state.uri.queryParameters['url'] ?? '',
-              ),
-            ),
+            pageBuilder: (BuildContext context, GoRouterState state) {
+              final String url = state.uri.queryParameters['url'] ?? '';
+              if (!UrlGuard.isAllowed(url)) {
+                return fadeUpPage(state, _rejectedLinkPage(context));
+              }
+              return fadeUpPage(state, SourceDetailPage(sourceUrl: url));
+            },
           ),
           GoRoute(
             path: 'book',
             pageBuilder: (BuildContext context, GoRouterState state) {
-              final Map<String, String> q = state.uri.queryParameters;
+              final SourceBookLink? link =
+                  SourceBookLink.parse(state.uri.queryParameters);
+              if (link == null) {
+                return fadeUpPage(state, _rejectedLinkPage(context));
+              }
               return fadeUpPage(
                 state,
                 SourceBookDetailPage(
-                  sourceUrl: q['source'] ?? '',
-                  bookUrl: q['book'] ?? '',
-                  title: q['title'] ?? '',
-                  author: q['author'] ?? '',
-                  coverUrl: q['cover'] ?? '',
-                  intro: q['intro'] ?? '',
-                  lastChapter: q['last'] ?? '',
+                  sourceUrl: link.sourceUrl,
+                  bookUrl: link.bookUrl,
+                  title: link.title,
+                  author: link.author,
+                  coverUrl: link.coverUrl,
+                  intro: link.intro,
+                  lastChapter: link.lastChapter,
                 ),
               );
             },
@@ -237,3 +242,15 @@ final Provider<GoRouter> routerProvider = Provider<GoRouter>((Ref ref) {
   ref.onDispose(router.dispose);
   return router;
 });
+
+Widget _rejectedLinkPage(BuildContext context) {
+  return Scaffold(
+    body: EmptyState(
+      icon: Icons.link_off_rounded,
+      title: UrlGuard.rejectMessage,
+      message: '仅支持公网 http/https 地址',
+      actionLabel: '回到书架',
+      onAction: () => context.go('/shelf'),
+    ),
+  );
+}

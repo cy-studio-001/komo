@@ -37,6 +37,21 @@ class _Failure {
   final bool cancelled;
 }
 
+/// TXT 解析整体超时的默认值。
+const Duration kTxtParseTimeout = Duration(seconds: 60);
+
+/// 解析超时：isolate 已被强制终止。
+class TxtParseTimeoutException implements Exception {
+  const TxtParseTimeoutException(this.timeout);
+
+  final Duration timeout;
+
+  @override
+  String toString() => timeout.inSeconds >= 1
+      ? '解析超时（超过 ${timeout.inSeconds} 秒），已终止'
+      : '解析超时（超过 ${timeout.inMilliseconds} 毫秒），已终止';
+}
+
 /// 在专用 isolate 中解析 TXT 并流式回传进度。
 class TxtParseIsolate {
   static Future<TxtParseResult> run({
@@ -46,6 +61,7 @@ class TxtParseIsolate {
     int fallbackChunkChars = TxtParser.defaultFallbackChunkChars,
     void Function(int read, int total)? onProgress,
     CancelToken? cancelToken,
+    Duration timeout = kTxtParseTimeout,
   }) async {
     final ReceivePort receive = ReceivePort();
     final ReceivePort cancelReceive = ReceivePort();
@@ -70,6 +86,12 @@ class TxtParseIsolate {
                 : StateError(message.detail ?? message.message),
           );
         }
+        return;
+      }
+      if (message is List && message.isNotEmpty) {
+        if (!completer.isCompleted) {
+          completer.completeError(StateError('解析 isolate 异常：${message.first}'));
+        }
       }
     });
 
@@ -91,23 +113,31 @@ class TxtParseIsolate {
       cancelReceive.sendPort.send('cancel');
     });
 
-    await Isolate.spawn<_ParseRequest>(
-      _entry,
-      _ParseRequest(
-        path: path,
-        encoding: encoding,
-        rule: rule,
-        fallbackChunkChars: fallbackChunkChars,
-        reply: receive.sendPort,
-        cancelPort: cancelReceive.sendPort,
-      ),
-      debugName: 'komo-txt-parse',
-      errorsAreFatal: true,
-    );
-
+    Isolate? isolate;
+    Timer? timer;
     try {
+      isolate = await Isolate.spawn<_ParseRequest>(
+        _entry,
+        _ParseRequest(
+          path: path,
+          encoding: encoding,
+          rule: rule,
+          fallbackChunkChars: fallbackChunkChars,
+          reply: receive.sendPort,
+          cancelPort: cancelReceive.sendPort,
+        ),
+        debugName: 'komo-txt-parse',
+        errorsAreFatal: true,
+        onError: receive.sendPort,
+      );
+      timer = Timer(timeout, () {
+        if (completer.isCompleted) return;
+        isolate?.kill(priority: Isolate.immediate);
+        completer.completeError(TxtParseTimeoutException(timeout));
+      });
       return await completer.future;
     } finally {
+      timer?.cancel();
       await subscription.cancel();
       await cancelSub.cancel();
       receive.close();

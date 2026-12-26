@@ -6,6 +6,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/theme/app_theme.dart';
 import '../../../core/utils/errors.dart';
+import '../../../core/utils/url_guard.dart';
 import '../../../shared/models/book_source.dart';
 import '../data/cover_service.dart';
 import '../data/source_service.dart';
@@ -343,10 +344,6 @@ class SourceCoverCache {
     String? searchCoverUrl,
     String key,
   ) async {
-    final Stopwatch sw = Stopwatch()..start();
-    // ignore: avoid_print
-    print(
-        'COVERDIAG start title=${book.title} isImg=${searchCoverUrl == null ? false : SourceService.isImageAddress(searchCoverUrl)} t=${DateTime.now().millisecondsSinceEpoch}');
     final bool looksLikeWebPage = searchCoverUrl != null &&
         !SourceService.isImageAddress(searchCoverUrl) &&
         RegExp(r'\.(s?html?|php|jsp|aspx?|json|xml)$', caseSensitive: false)
@@ -360,19 +357,13 @@ class SourceCoverCache {
         referer: book.url,
       );
       if (path != null) {
-        // ignore: avoid_print
-        print(
-            'COVERDIAG ok-direct title=${book.title} ms=${sw.elapsedMilliseconds}');
         _rememberImage(searchCoverUrl, path);
         _rememberDetail(key, path);
         return path;
       }
-      // ignore: avoid_print
-      print(
-          'COVERDIAG direct-fail title=${book.title} ms=${sw.elapsedMilliseconds}');
     }
 
-    if (book.url.isNotEmpty) {
+    if (book.url.isNotEmpty && _isHttp(book.url)) {
       try {
         final String resolved = await _throughHostGate(
           book.url,
@@ -391,9 +382,6 @@ class SourceCoverCache {
             pageUrl: book.url,
           );
           if (path != null) {
-            // ignore: avoid_print
-            print(
-                'COVERDIAG ok-detail title=${book.title} ms=${sw.elapsedMilliseconds}');
             _rememberImage(resolved, path);
             _rememberDetail(key, path);
             return path;
@@ -402,16 +390,10 @@ class SourceCoverCache {
           _notify(key, null);
           return null;
         }
-        // ignore: avoid_print
-        print(
-            'COVERDIAG no-cover title=${book.title} ms=${sw.elapsedMilliseconds}');
         _permanent.add(key);
         _notify(key, null);
         return null;
       } catch (e) {
-        // ignore: avoid_print
-        print(
-            'COVERDIAG detail-error title=${book.title} url=${book.url} err=$e');
         final int? code = e is NetworkException ? e.statusCode : null;
         final bool throttled = code == 429 || code == 503;
         _softFail[key] = DateTime.now().add(
@@ -427,10 +409,7 @@ class SourceCoverCache {
     return null;
   }
 
-  static bool _isHttp(String url) {
-    final Uri? uri = Uri.tryParse(url.trim());
-    return uri != null && (uri.scheme == 'http' || uri.scheme == 'https');
-  }
+  static bool _isHttp(String url) => UrlGuard.isAllowed(url);
 }
 
 class _CoverTask {
@@ -549,9 +528,6 @@ class _SourceCoverThumbState extends ConsumerState<SourceCoverThumb> {
           fit: BoxFit.cover,
           cacheWidth: (widget.width * 3).round(),
           errorBuilder: (BuildContext c, Object e, StackTrace? s) {
-            // ignore: avoid_print
-            print('COVERDIAG image-error title=${widget.book.title} '
-                'path=$path err=$e');
             return placeholder;
           },
         ),

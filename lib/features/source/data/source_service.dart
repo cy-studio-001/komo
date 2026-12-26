@@ -5,6 +5,7 @@ import 'package:html/dom.dart' as dom;
 import 'package:html/parser.dart' as html_parser;
 
 import '../../../core/js_runtime/js_sandbox.dart';
+import '../../../core/rule_engine/regex_isolate.dart';
 import '../../../core/rule_engine/rule_evaluator.dart';
 import '../../../core/rule_engine/rule_types.dart';
 import '../../../core/utils/errors.dart';
@@ -103,14 +104,19 @@ class _BookListRules {
 
 /// 执行书源：搜索 → 详情 → 目录 → 正文。
 class SourceService {
-  SourceService({SourceHttp? http, JsSandbox? sandbox})
-      : http = http ?? SourceHttp(),
-        _sandbox = sandbox ?? JsSandbox() {
+  SourceService({
+    SourceHttp? http,
+    JsSandbox? sandbox,
+    Duration regexTimeout = kRegexTimeout,
+  })  : http = http ?? SourceHttp(),
+        _sandbox = sandbox ?? JsSandbox(),
+        _regexTimeout = regexTimeout {
     _evaluator = RuleEvaluator(js: _sandbox);
   }
 
   final SourceHttp http;
   final JsSandbox _sandbox;
+  final Duration _regexTimeout;
   late final RuleEvaluator _evaluator;
 
   int searchTimeoutSeconds = 15;
@@ -1358,7 +1364,11 @@ class SourceService {
         }
       }
       if ((source.content.sourceRegex ?? '').isNotEmpty) {
-        body = _applyReplace(body, source.content.sourceRegex!);
+        body = await _applyReplace(
+          body,
+          source.content.sourceRegex!,
+          ruleName: 'ruleContent.sourceRegex',
+        );
       }
       RuleNode root = _rootOf(body, url: response.url);
       final RuleEnv env = RuleEnv(
@@ -1407,37 +1417,29 @@ class SourceService {
     }
     String text = _cleanContent(buffer.toString());
     if ((source.content.replaceRegex ?? '').isNotEmpty) {
-      text = _applyReplace(text, source.content.replaceRegex!);
+      text = await _applyReplace(
+        text,
+        source.content.replaceRegex!,
+        ruleName: 'ruleContent.replaceRegex',
+      );
     }
     return text;
   }
 
-  String _applyReplace(String text, String rule) {
-    String out = text;
-    final List<String> parts = rule.split('##');
-    for (int i = 1; i < parts.length; i += 2) {
-      final String pattern = parts[i];
-      if (pattern.isEmpty) continue;
-      final String replacement = i + 1 < parts.length ? parts[i + 1] : '';
-      try {
-        final RegExp re = RegExp(pattern, multiLine: true, dotAll: true);
-        if (replacement.isEmpty) {
-          out = out.replaceAll(re, '');
-        } else {
-          out = out.replaceAllMapped(re, (Match m) {
-            String rep = replacement;
-            for (int g = m.groupCount; g >= 0; g--) {
-              rep = rep.replaceAll('\$$g', m.group(g) ?? '');
-            }
-            return rep;
-          });
-        }
-      } catch (e) {
-        // 无效正则不能无声吞掉：替换规则静默失效是书源调试里最难查的一类问题。
-        log.w('source', '替换规则无效，已跳过：$pattern', detail: '$e');
-      }
+  Future<String> _applyReplace(
+    String text,
+    String rule, {
+    required String ruleName,
+  }) async {
+    try {
+      return await regexReplaceChainInIsolate(
+        rule,
+        text,
+        timeout: _regexTimeout,
+      );
+    } on RegexTimeoutException {
+      throw RuleException('正则匹配超时', ruleName: ruleName);
     }
-    return out;
   }
 
   String _cleanContent(String raw) {

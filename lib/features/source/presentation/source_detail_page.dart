@@ -6,6 +6,7 @@ import '../../../core/storage/repositories/providers.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../core/utils/errors.dart';
 import '../../../core/utils/logger.dart';
+import '../../../core/utils/url_guard.dart';
 import '../../../shared/models/book_source.dart';
 import '../../../shared/widgets/settings_section.dart';
 import '../../../shared/widgets/states.dart';
@@ -44,6 +45,12 @@ class _SourceDetailPageState extends ConsumerState<SourceDetailPage> {
 
   @override
   Widget build(BuildContext context) {
+    if (!UrlGuard.isAllowed(widget.sourceUrl)) {
+      return Scaffold(
+        appBar: AppBar(title: const Text('书源详情')),
+        body: const Center(child: Text(UrlGuard.rejectMessage)),
+      );
+    }
     final AsyncValue<KomoBookSource?> async =
         ref.watch(bookSourceProvider(widget.sourceUrl));
     final KomoBookSource? source = async.valueOrNull;

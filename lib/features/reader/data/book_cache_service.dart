@@ -70,6 +70,8 @@ class BookCacheService {
     Book book,
     List<Chapter> chapters, {
     int concurrency = 2,
+    Duration requestInterval = Duration.zero,
+    int retryCount = 0,
     void Function(BookCacheProgress progress)? onProgress,
     bool Function()? cancelled,
   }) async {
@@ -105,6 +107,13 @@ class BookCacheService {
       int cursor = 0;
       final int workers =
           concurrency.clamp(1, 4).toInt().clamp(1, pending.length);
+      final int retries = retryCount < 0 ? 0 : retryCount;
+      Future<void> pause() async {
+        if (requestInterval > Duration.zero) {
+          await Future<void>.delayed(requestInterval);
+        }
+      }
+
       Future<void> worker() async {
         while (true) {
           if (stopped || (cancelled?.call() ?? false)) {
@@ -115,17 +124,35 @@ class BookCacheService {
           final Chapter chapter = pending[cursor++];
           current = chapter.title;
           emit();
-          try {
-            await content.load(book, chapter);
+          bool ok = false;
+          Object? error;
+          for (int attempt = 0; attempt <= retries; attempt++) {
+            try {
+              await content.load(book, chapter);
+              ok = true;
+              break;
+            } catch (e) {
+              error = e;
+              if (attempt >= retries ||
+                  stopped ||
+                  (cancelled?.call() ?? false)) {
+                break;
+              }
+              await pause();
+              if (stopped || (cancelled?.call() ?? false)) break;
+            }
+          }
+          if (ok) {
             cached++;
-          } catch (e) {
+          } else {
             failed++;
-            lastError = '$e';
+            lastError = '$error';
             log.w('cache', '手动缓存章节失败：${book.title} / ${chapter.title}',
-                detail: '$e');
+                detail: '$error');
           }
           done++;
           emit();
+          await pause();
         }
       }
 

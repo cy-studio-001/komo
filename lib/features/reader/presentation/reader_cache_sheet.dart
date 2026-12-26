@@ -4,8 +4,10 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/storage/repositories/providers.dart';
 import '../../../core/theme/app_theme.dart';
+import '../../../core/utils/logger.dart';
 import '../../../shared/models/book.dart';
 import '../../../shared/models/chapter.dart';
+import '../../settings/domain/app_settings.dart';
 import '../../settings/presentation/settings_controller.dart';
 import '../data/book_cache_service.dart';
 
@@ -63,6 +65,7 @@ class _ReaderCacheSheetState extends ConsumerState<_ReaderCacheSheet> {
   BookCacheProgress? _progress;
   BookCacheResult? _result;
   String? _error;
+  String? _notice;
 
   @override
   void initState() {
@@ -110,9 +113,10 @@ class _ReaderCacheSheetState extends ConsumerState<_ReaderCacheSheet> {
         });
       }
     } catch (e) {
+      log.e('reader', '读取章节缓存状态失败', detail: '$e');
       if (!mounted) return;
       setState(() {
-        _error = '$e';
+        _error = '读取缓存状态失败，请稍后重试';
         _phase = _CacheSheetPhase.done;
       });
     }
@@ -121,6 +125,7 @@ class _ReaderCacheSheetState extends ConsumerState<_ReaderCacheSheet> {
   void _applyPreset(_CachePreset preset) {
     if (_available.isEmpty) return;
     setState(() {
+      _notice = null;
       _preset = preset;
       if (preset == _CachePreset.custom) return;
       final int current = widget.currentIndex;
@@ -153,40 +158,61 @@ class _ReaderCacheSheetState extends ConsumerState<_ReaderCacheSheet> {
     String input = (_customCount ?? 20).clamp(1, max).toString();
     final int? count = await showDialog<int>(
       context: context,
-      builder: (BuildContext dialogContext) => AlertDialog(
-        title: const Text('自定义缓存数量'),
-        content: TextFormField(
-          initialValue: input,
-          autofocus: true,
-          keyboardType: TextInputType.number,
-          inputFormatters: <TextInputFormatter>[
-            FilteringTextInputFormatter.digitsOnly,
-          ],
-          decoration: InputDecoration(
-            labelText: '章节数量',
-            helperText: '从当前章起往后选，最多 $max 章',
-            suffixText: '章',
-          ),
-          onChanged: (String value) => input = value,
-          onFieldSubmitted: (String value) =>
-              Navigator.of(dialogContext).pop(int.tryParse(value.trim()) ?? 0),
-        ),
-        actions: <Widget>[
-          TextButton(
-            onPressed: () => Navigator.of(dialogContext).pop(),
-            child: const Text('取消'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.of(dialogContext)
-                .pop(int.tryParse(input.trim()) ?? 0),
-            child: const Text('确定'),
-          ),
-        ],
-      ),
+      builder: (BuildContext dialogContext) {
+        String? errorText;
+        return StatefulBuilder(
+          builder: (BuildContext context, StateSetter setDialogState) {
+            void submit() {
+              final int? parsed = int.tryParse(input.trim());
+              if (parsed == null || parsed <= 0) {
+                setDialogState(() => errorText = '请输入大于 0 的整数');
+                return;
+              }
+              Navigator.of(dialogContext).pop(parsed);
+            }
+
+            return AlertDialog(
+              title: const Text('自定义缓存数量'),
+              content: TextFormField(
+                initialValue: input,
+                autofocus: true,
+                keyboardType: TextInputType.number,
+                inputFormatters: <TextInputFormatter>[
+                  FilteringTextInputFormatter.digitsOnly,
+                ],
+                decoration: InputDecoration(
+                  labelText: '章节数量',
+                  helperText: '从当前章起往后选，最多 $max 章',
+                  suffixText: '章',
+                  errorText: errorText,
+                ),
+                onChanged: (String value) {
+                  input = value;
+                  if (errorText != null) {
+                    setDialogState(() => errorText = null);
+                  }
+                },
+                onFieldSubmitted: (_) => submit(),
+              ),
+              actions: <Widget>[
+                TextButton(
+                  onPressed: () => Navigator.of(dialogContext).pop(),
+                  child: const Text('取消'),
+                ),
+                FilledButton(
+                  onPressed: submit,
+                  child: const Text('确定'),
+                ),
+              ],
+            );
+          },
+        );
+      },
     );
     if (!mounted || count == null) return;
     final int wanted = count.clamp(1, max);
     setState(() {
+      _notice = null;
       _preset = _CachePreset.custom;
       _customCount = wanted;
       _selected.clear();
@@ -200,6 +226,7 @@ class _ReaderCacheSheetState extends ConsumerState<_ReaderCacheSheet> {
     setState(() {
       _selected.clear();
       _preset = null;
+      _notice = null;
     });
   }
 
@@ -215,26 +242,31 @@ class _ReaderCacheSheetState extends ConsumerState<_ReaderCacheSheet> {
       _error = null;
     });
     try {
-      final BookCacheResult result =
-          await ref.read(bookCacheServiceProvider).cacheBook(
-                widget.book,
-                chosen,
-                concurrency: ref.read(settingsProvider).concurrency,
-                cancelled: () => _cancelRequested,
-                onProgress: (BookCacheProgress progress) {
-                  if (!mounted) return;
-                  setState(() => _progress = progress);
-                },
-              );
+      final AppSettings settings = ref.read(settingsProvider);
+      final BookCacheResult result = await ref
+          .read(bookCacheServiceProvider)
+          .cacheBook(
+            widget.book,
+            chosen,
+            concurrency: settings.concurrency,
+            requestInterval: Duration(milliseconds: settings.requestInterval),
+            retryCount: settings.retryCount,
+            cancelled: () => _cancelRequested,
+            onProgress: (BookCacheProgress progress) {
+              if (!mounted) return;
+              setState(() => _progress = progress);
+            },
+          );
       if (!mounted) return;
       setState(() {
         _result = result;
         _phase = _CacheSheetPhase.done;
       });
     } catch (e) {
+      log.e('reader', '缓存章节任务异常', detail: '$e');
       if (!mounted) return;
       setState(() {
-        _error = '$e';
+        _error = '缓存失败，请稍后重试';
         _phase = _CacheSheetPhase.done;
       });
     }
@@ -350,6 +382,20 @@ class _ReaderCacheSheetState extends ConsumerState<_ReaderCacheSheet> {
                 ),
               ),
             ),
+            if (_notice != null)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(
+                    Space.l, 0, Space.l, Space.xs),
+                child: Align(
+                  alignment: Alignment.centerLeft,
+                  child: Text(
+                    _notice!,
+                    style: context.texts.labelSmall?.copyWith(
+                      color: context.colors.onSurfaceVariant,
+                    ),
+                  ),
+                ),
+              ),
             Expanded(
               child: ListView.builder(
                 controller: _scroll,
@@ -516,9 +562,15 @@ class _ReaderCacheSheetState extends ConsumerState<_ReaderCacheSheet> {
       onSelected: (_) {
         if (preset == _CachePreset.custom) {
           _promptCustomCount();
-        } else {
-          _applyPreset(preset);
+          return;
         }
+        if (preset == _CachePreset.current &&
+            !_available.any(
+                (Chapter c) => c.index == widget.currentIndex)) {
+          setState(() => _notice = '当前章已缓存');
+          return;
+        }
+        _applyPreset(preset);
       },
     );
   }

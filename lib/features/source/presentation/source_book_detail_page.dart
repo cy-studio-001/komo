@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/storage/repositories/providers.dart';
 import '../../../core/theme/app_theme.dart';
+import '../../../core/utils/url_guard.dart';
 import '../../../shared/models/book_source.dart';
 import '../../../shared/widgets/panel_surface.dart';
 import '../../../shared/widgets/states.dart';
@@ -69,6 +70,18 @@ class _SourceBookDetailPageState extends ConsumerState<SourceBookDetailPage> {
   }
 
   Future<void> _load() async {
+    if (!UrlGuard.isAllowed(widget.sourceUrl) ||
+        !UrlGuard.isAllowed(widget.bookUrl) ||
+        (widget.coverUrl.trim().isNotEmpty &&
+            !UrlGuard.isAllowed(widget.coverUrl))) {
+      if (mounted) {
+        setState(() {
+          _loading = false;
+          _error = UrlGuard.rejectMessage;
+        });
+      }
+      return;
+    }
     try {
       final KomoBookSource? source =
           await ref.read(sourceRepositoryProvider).byUrl(widget.sourceUrl);

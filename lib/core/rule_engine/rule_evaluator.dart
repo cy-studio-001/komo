@@ -3,15 +3,19 @@ import '../utils/errors.dart';
 import '../utils/logger.dart';
 import 'css_engine.dart';
 import 'jsonpath_engine.dart';
+import 'regex_isolate.dart';
 import 'rule_syntax.dart';
 import 'rule_types.dart';
 import 'xpath_engine.dart';
 
 /// 将 legado 规则表达式分派到对应引擎；不支持的结构抛出 RuleException。
 class RuleEvaluator {
-  RuleEvaluator({JsSandbox? js}) : _js = js;
+  RuleEvaluator({JsSandbox? js, Duration? regexTimeout})
+      : _js = js,
+        _regexTimeout = regexTimeout ?? kRegexTimeout;
 
   final JsSandbox? _js;
+  final Duration _regexTimeout;
   static const CssEngine _css = CssEngine();
   static const JsonPathEngine _json = JsonPathEngine();
   static const XPathEngine _xpath = XPathEngine();
@@ -104,7 +108,7 @@ class RuleEvaluator {
           }
         }
       case RuleEngine.regex:
-        nodes = _regex(spec.selector, root.text, env.ruleName);
+        nodes = await _regex(spec.selector, root.text, env.ruleName);
       case RuleEngine.xpath:
         nodes = _xpath.select(spec.selector, root, ruleName: env.ruleName);
         break;
@@ -120,11 +124,26 @@ class RuleEvaluator {
           .toList();
     }
 
-    if (spec.removePattern != null) {
-      nodes = nodes
-          .map((RuleNode n) => n.withText(
-              _replace(n.text, spec.removePattern!, spec.replacement)))
-          .toList();
+    if (spec.removePattern != null && nodes.isNotEmpty) {
+      final List<String> inputs =
+          nodes.map((RuleNode n) => n.text).toList(growable: false);
+      List<String> replaced;
+      try {
+        replaced = await regexReplaceManyInIsolate(
+          spec.removePattern!,
+          inputs,
+          spec.replacement,
+          timeout: _regexTimeout,
+        );
+      } on RegexPatternException {
+        replaced = inputs;
+      } on RegexTimeoutException {
+        throw RuleException('正则匹配超时', ruleName: env.ruleName);
+      }
+      nodes = <RuleNode>[
+        for (int i = 0; i < nodes.length; i++)
+          nodes[i].withText(replaced[i]),
+      ];
     }
 
     if (spec.index != null) {
@@ -166,26 +185,30 @@ class RuleEvaluator {
     }
   }
 
-  List<RuleNode> _regex(String pattern, String input, String? ruleName) {
+  Future<List<RuleNode>> _regex(
+      String pattern, String input, String? ruleName) async {
     if (input.isEmpty) return const <RuleNode>[];
-    RegExp re;
+    final List<String?>? groups;
     try {
-      re = RegExp(pattern, multiLine: true);
-    } on FormatException catch (e) {
+      groups = await regexFirstMatchInIsolate(
+        pattern,
+        input,
+        timeout: _regexTimeout,
+      );
+    } on RegexPatternException catch (e) {
       throw RuleException('正则表达式无效：$pattern',
           ruleName: ruleName, detail: e.message);
+    } on RegexTimeoutException {
+      throw RuleException('正则匹配超时', ruleName: ruleName);
     }
-    final RegExpMatch? match = re.firstMatch(input);
-    if (match == null) return const <RuleNode>[];
-    if (match.groupCount > 0) {
-      final List<RuleNode> groups = <RuleNode>[];
-      for (int i = 1; i <= match.groupCount; i++) {
-        final String? g = match.group(i);
-        if (g != null && g.isNotEmpty) groups.add(RuleNode(text: g.trim()));
-      }
-      if (groups.isNotEmpty) return groups;
+    if (groups == null || groups.isEmpty) return const <RuleNode>[];
+    final List<RuleNode> captured = <RuleNode>[];
+    for (int i = 1; i < groups.length; i++) {
+      final String? g = groups[i];
+      if (g != null && g.isNotEmpty) captured.add(RuleNode(text: g.trim()));
     }
-    return <RuleNode>[RuleNode(text: match.group(0) ?? '')];
+    if (captured.isNotEmpty) return captured;
+    return <RuleNode>[RuleNode(text: groups.first ?? '')];
   }
 
   List<RuleNode> _literal(String literal, RuleNode root) {
@@ -230,25 +253,6 @@ class RuleEvaluator {
     }
     final RuleNode node = RuleNode.fromJson(result);
     return node.text.isEmpty ? const <RuleNode>[] : <RuleNode>[node];
-  }
-
-  static String _replace(String input, String pattern, String? replacement) {
-    try {
-      final RegExp re = RegExp(pattern, multiLine: true, dotAll: true);
-      if (replacement == null || replacement.isEmpty)
-        return input.replaceAll(re, '');
-      String out = input.replaceAllMapped(re, (Match m) {
-        String rep = replacement;
-        for (int i = m.groupCount; i >= 0; i--) {
-          final String? g = m.group(i);
-          rep = rep.replaceAll('\$$i', g ?? '');
-        }
-        return rep;
-      });
-      return out;
-    } on FormatException {
-      return input;
-    }
   }
 
   /// 替换 `{{key}}`、`{{page}}`、`{{baseUrl}}` 变量。

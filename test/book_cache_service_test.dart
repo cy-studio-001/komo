@@ -15,19 +15,27 @@ class _FakeContentSource extends ChapterContentSource {
   _FakeContentSource({
     required super.cache,
     this.failing = const <int>{},
+    this.failAttempts = const <int, int>{},
   }) : super(
           sources: SourceService(),
           sourceRepository: SourceRepository(AppDatabase.instance),
         );
 
   final Set<int> failing;
+  final Map<int, int> failAttempts;
   final List<int> requested = <int>[];
+  final Map<int, int> attempts = <int, int>{};
 
   @override
   Future<ChapterContent> load(Book book, Chapter chapter) async {
     requested.add(chapter.index);
+    final int attempt = (attempts[chapter.index] ?? 0) + 1;
+    attempts[chapter.index] = attempt;
     if (failing.contains(chapter.index)) {
       throw StateError('boom ${chapter.index}');
+    }
+    if (attempt <= (failAttempts[chapter.index] ?? 0)) {
+      throw StateError('transient ${chapter.index} #$attempt');
     }
     final String text = '第${chapter.index}章正文';
     await cache.put(book.id, chapter.index, text);
@@ -150,5 +158,50 @@ void main() {
     expect(result.cancelled, isTrue);
     expect(result.cached, 0);
     expect(source.requested, isEmpty);
+  });
+
+  test('manual cache waits requestInterval between chapters', () async {
+    final Book book = _book();
+    final _FakeContentSource source = _FakeContentSource(cache: cache);
+    final BookCacheService service =
+        BookCacheService(cache: cache, content: source);
+    final Stopwatch watch = Stopwatch()..start();
+
+    final BookCacheResult result = await service.cacheBook(
+      book,
+      <Chapter>[_chapter(0), _chapter(1), _chapter(2), _chapter(3)],
+      concurrency: 1,
+      requestInterval: const Duration(milliseconds: 50),
+    );
+    watch.stop();
+
+    expect(result.cached, 4);
+    expect(result.failed, 0);
+    expect(watch.elapsedMilliseconds, greaterThanOrEqualTo(190));
+  });
+
+  test('manual cache retries failed chapters up to retryCount', () async {
+    final Book book = _book();
+    final _FakeContentSource source = _FakeContentSource(
+      cache: cache,
+      failing: <int>{2},
+      failAttempts: <int, int>{0: 2},
+    );
+    final BookCacheService service =
+        BookCacheService(cache: cache, content: source);
+
+    final BookCacheResult result = await service.cacheBook(
+      book,
+      <Chapter>[_chapter(0), _chapter(1), _chapter(2)],
+      concurrency: 1,
+      retryCount: 2,
+    );
+
+    expect(result.cached, 2);
+    expect(result.failed, 1);
+    expect(source.requested.where((int i) => i == 0).length, 3);
+    expect(source.requested.where((int i) => i == 1).length, 1);
+    expect(source.requested.where((int i) => i == 2).length, 3);
+    expect(result.lastError, contains('boom 2'));
   });
 }

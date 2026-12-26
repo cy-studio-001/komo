@@ -11,6 +11,7 @@ import '../../../core/storage/repositories/book_repository.dart';
 import '../../../core/storage/repositories/providers.dart';
 import '../../../core/utils/errors.dart';
 import '../../../core/utils/logger.dart';
+import '../../../core/utils/url_guard.dart';
 import '../../../shared/models/book.dart';
 import '../../../shared/models/book_source.dart';
 import 'source_http.dart';
@@ -44,6 +45,10 @@ class CoverService {
   }) async {
     final String url = _absoluteUrl(pageUrl, coverUrl);
     if (url.isEmpty) return null;
+    if (!UrlGuard.isAllowed(url)) {
+      log.w('source', '封面地址不受信任，已忽略：$url');
+      return null;
+    }
 
     final Future<String?>? running = _inflight[url];
     if (running != null) return running;
