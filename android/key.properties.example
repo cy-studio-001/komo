@@ -1,0 +1,4 @@
+storeFile=upload-keystore.jks
+storePassword=<在此填入>
+keyAlias=upload
+keyPassword=<在此填入>
